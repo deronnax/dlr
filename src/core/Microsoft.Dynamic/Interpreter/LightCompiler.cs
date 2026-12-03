@@ -1487,7 +1487,8 @@ namespace Microsoft.Scripting.Interpreter {
             var node = (TypeBinaryExpression)expr;
 
             Compile(node.Expression);
-            Instructions.EmitLoad(node.TypeOperand);
+            // a boxed nullable value has the underlying type
+            Instructions.EmitLoad(TypeUtils.GetNonNullableType(node.TypeOperand));
             Instructions.EmitTypeEquals();
         }
 
@@ -1504,16 +1505,29 @@ namespace Microsoft.Scripting.Interpreter {
 
             // use TypeEqual for sealed types:
             if (node.TypeOperand.IsSealed) {
-                Instructions.EmitLoad(node.TypeOperand);
+                Instructions.EmitLoad(TypeUtils.GetNonNullableType(node.TypeOperand));
                 Instructions.EmitTypeEquals();
             } else {
                 Instructions.EmitTypeIs(node.TypeOperand);
             }
         }
 
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Usage", "CA1801:ReviewUnusedParameters", MessageId = "expr")]
+        // compound assignments and increment/decrement assignments
         private void CompileReducibleExpression(Expression expr) {
-            throw new System.NotImplementedException();
+            Expression target = expr is BinaryExpression binary ? binary.Left : ((UnaryExpression)expr).Operand;
+            Expression instance = target switch {
+                MemberExpression member => member.Expression,
+                IndexExpression index => index.Object,
+                _ => null
+            };
+
+            // The reduction copies the instance into a temporary variable. The interpreter does not copy
+            // value types there, so it would modify the original, unlike the compiled code.
+            if (instance is not null && instance.Type.IsValueType) {
+                throw new NotImplementedException("Compound assignment to a member of a value type");
+            }
+
+            Compile(expr.Reduce());
         }
 
         internal void Compile(Expression expr, bool asVoid) {
