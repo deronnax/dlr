@@ -30,6 +30,29 @@ namespace Microsoft.Dynamic.Test {
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void VoidTryWithValuesTest(bool fail) {
+            var x = Expression.Parameter(typeof(bool), "fail");
+            var body = Expression.Condition(x,
+                Expression.Throw(Expression.New(typeof(InvalidOperationException)), typeof(int)),
+                Expression.Constant(1));
+            var catchAll = Expression.Catch(typeof(Exception), Expression.Constant(2));
+
+            foreach (TryExpression node in new[] {
+                Expression.MakeTry(typeof(void), body, null, null, new[] { catchAll }),
+                Expression.MakeTry(typeof(void), body, Expression.Constant(3), null, new[] { catchAll }),
+                // the body has no value but the handler has one
+                Expression.MakeTry(typeof(void), Expression.Block(typeof(void), body), null, null, new[] { catchAll }),
+            }) {
+                // the values left behind by the try expression must not get in the way of the other operands
+                var lambda = Expression.Lambda<Func<bool, int>>(
+                    Expression.Add(Expression.Constant(10), Expression.Block(node, Expression.Constant(5))), x);
+
+                Assert.That(Scripting.Generation.CompilerHelpers.LightCompile(lambda)(fail), Is.EqualTo(lambda.Compile()(fail)));
+            }
+        }
+
         [Test]
         public void PopTest() {
             // Equal gets converted to an EqualReference instruction which does two pops and a push.
@@ -44,6 +67,21 @@ namespace Microsoft.Dynamic.Test {
 
         public struct MutableStruct {
             public int Field;
+        }
+
+        [TestCase(42)]
+        [TestCase(42L)]
+        [TestCase(DayOfWeek.Monday)]
+        [TestCase(null)]
+        public void NullableTypeTestTest(object value) {
+            var obj = Expression.Parameter(typeof(object), "obj");
+            foreach (Type type in new[] { typeof(int?), typeof(long?), typeof(DayOfWeek?) }) {
+                foreach (Expression test in new Expression[] { Expression.TypeIs(obj, type), Expression.TypeEqual(obj, type) }) {
+                    var lambda = Expression.Lambda<Func<object, bool>>(test, obj);
+
+                    Assert.That(Scripting.Generation.CompilerHelpers.LightCompile(lambda)(value), Is.EqualTo(lambda.Compile()(value)), test.ToString());
+                }
+            }
         }
 
         [Test]
